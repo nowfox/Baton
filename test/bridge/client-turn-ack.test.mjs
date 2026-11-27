@@ -33,6 +33,10 @@ test('retriable send results are not cached', () => {
     ok: false,
     errorCode: 'claude_active_writer',
   })), false);
+  assert.equal(shouldCacheClientTurnAck(result({
+    ok: false,
+    errorCode: 'send_expired',
+  })), false);
   assert.equal(shouldCacheClientTurnAck(result({ queued: true })), false);
 });
 

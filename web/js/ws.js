@@ -2585,11 +2585,11 @@ function doSend(fullText, displayText, images) {
     }
     var asAgent = state.appState.runtime === 'claude'
       && !!(document.getElementById('newAsAgent') && document.getElementById('newAsAgent').checked);
-    sendPayload = { action: 'send_message', projectHash: state.wsProjectHash, requestId: state.wsRequestId, turnId: msgId, previousTurnId: previousTurnId, text: fullText, device: device, runtime: state.appState.runtime, asAgent: asAgent };
+    sendPayload = { action: 'send_message', projectHash: state.wsProjectHash, requestId: state.wsRequestId, turnId: msgId, previousTurnId: previousTurnId, text: fullText, device: device, runtime: state.appState.runtime, asAgent: asAgent, sentAt: sentAt };
   } else {
     // projectHash lets the bridge resolve cwd even if the jsonl is gone (deleted session).
     var ph = state.appState.project && state.appState.project.hash;
-    sendPayload = { action: 'send_message', sessionId: state.wsSessionId, projectHash: ph, turnId: msgId, previousTurnId: previousTurnId, text: fullText, device: device };
+    sendPayload = { action: 'send_message', sessionId: state.wsSessionId, projectHash: ph, turnId: msgId, previousTurnId: previousTurnId, text: fullText, device: device, sentAt: sentAt };
   }
   // Empty session has no .messages yet; create one or the bubble + preview have nowhere to render.
   var contentEl = document.getElementById('content');
@@ -2803,6 +2803,7 @@ function confirmSessionTakeover() {
   setButtonLoading(confirm, 'Taking over');
   if (cancel) cancel.disabled = true;
   wsSendReliable(Object.assign({}, pending.sendPayload, {
+    sentAt: Date.now(),
     takeover: true,
     expectedWriterPid: writer.pid,
   }));
@@ -3070,6 +3071,8 @@ function resendPending(pending) {
   pending.serverReceived = false;
   pending.turnEnded = false;
   pending.transportRetries = 0;
+  // A manual retry is a fresh send; automatic retransmits keep the original time.
+  pending.sendPayload.sentAt = Date.now();
   _queuedTurnIds.add(pending.id);
   rememberLatestSend(pending.id, false, pending.seq);
   pendingStatus(pending, 'sending...');

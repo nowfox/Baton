@@ -866,7 +866,8 @@ runtime from a Project.
 **Optional fields**:
 | Field | Description |
 |-------|-------------|
-| `requestId` | Client-generated id echoed back in `send_message_result`. Used as the launch lock key and to match the result to the originating new-session request |
+| `requestId` | Client-generated id echoed back in `send_message_result`. Used as the launch lock key and to match the result to the originating new-session request. Later sends with the same `requestId` (sent before the first result arrived) go to the Session it created instead of creating another |
+| `sentAt` | Client send time (ms). Bridge rejects a send that arrives more than 10 minutes later with `errorCode:"send_expired"` (not cached by `turnId`, so a manual Retry with a fresh `sentAt` still runs) |
 | `runtime` | Runtime selected by the user from the supported Claude/Codex options |
 | `asAgent` | `true` → new Claude Session runs as a Claude Agents background session; ignored for Codex |
 | `takeover`, `expectedWriterPid` | Resend after a `claude_active_writer` / `codex_active_writer` result: stop that exact writer pid, then send |

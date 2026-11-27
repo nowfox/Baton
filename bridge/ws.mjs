@@ -72,6 +72,7 @@ import {
   commandCatalogReadyPayload,
 } from './command-catalog-cache.mjs';
 import { ClientTurnOrder } from './client-turn-order.mjs';
+import { isExpiredSend, NewSessionRequests } from './client-send-guard.mjs';
 import { RealtimeSender } from './realtime-direct.mjs';
 import { handleSessionRename, renameNativeSession } from './session-rename.mjs';
 import { createProjectDirectory } from './project-path.mjs';
@@ -124,6 +125,7 @@ const _claudeRuntime = getRuntimeAdapter('claude');
 const _claudeCapturedCommands = new Map();
 const _commandCatalogCache = new CommandCatalogCache();
 const _clientTurnOrder = new ClientTurnOrder();
+const _newSessionRequests = new NewSessionRequests();
 const _clientTurnsInFlight = new Set();
 const _clientTurnAcks = new Map();
 const _turnPayloadRecovery = new Set();
@@ -651,6 +653,7 @@ export function shouldCacheClientTurnAck(data) {
     && !!data.turnId
     && !data.queued
     && data.errorCode !== 'previous_turn_missing'
+    && data.errorCode !== 'send_expired'
     && data.errorCode !== 'codex_active_writer'
     && data.errorCode !== 'claude_active_writer';
 }
@@ -910,6 +913,23 @@ async function handleMessage(msg) {
       if (_clientTurnsInFlight.has(msg.turnId)) {
         break;
       }
+      if (isExpiredSend(msg)) {
+        wsSend({
+          action: 'send_message_result',
+          sessionId: msg.sessionId,
+          requestId: msg.requestId,
+          turnId: msg.turnId,
+          ok: false,
+          error: 'Not sent: it reached the computer more than 10 minutes after you sent it.',
+          errorCode: 'send_expired',
+          ...(msg.replyConnectionId
+            ? { replyConnectionId: msg.replyConnectionId }
+            : {}),
+        });
+        // An expired turn never blocks the turns sent after it.
+        _clientTurnOrder.markSubmitted(msg.turnId);
+        break;
+      }
       _clientTurnsInFlight.add(msg.turnId);
       try {
         await _clientTurnOrder.run(msg, () => handleSendMessage(
@@ -1061,6 +1081,7 @@ async function handleSendMessage(
 ) {
   if (!text) return;
   if (!sessionId && !projectHash) return;
+  if (!sessionId) sessionId = _newSessionRequests.get(requestId);
   const identity = parseStorageSessionId(sessionId || '', runtime);
   if (sessionId) batonSessions.add(identity.nativeSessionId);
   const adapter = getRuntimeAdapter(identity.runtime);
@@ -1235,6 +1256,7 @@ async function handleSendMessage(
   try { if (!fs.existsSync(cwd)) fs.mkdirSync(cwd, { recursive: true }); } catch {}
   if (identity.runtime === 'claude' && asAgent) {
     const r = await newAgentSession(cwd, routedText);
+    if (r.ok) _newSessionRequests.set(requestId, r.sessionId);
     wsSend({
       action: 'send_message_result',
       ok: r.ok,
@@ -1745,6 +1767,7 @@ async function newAdapterSession(
           userInitiated: true,
           replyConnectionId,
         });
+        _newSessionRequests.set(requestId, sessionId);
         ack(true, sessionId);
         return callbacks;
       },
@@ -1853,6 +1876,7 @@ async function newRegularSession(
 ) {
   const sessionId = crypto.randomUUID();
   const liveTurnId = resolveTurnId(sessionId, turnId);
+  _newSessionRequests.set(requestId, sessionId);
   // The server routes sequenced events directly to this originating connection,
   // so the result and early stream frames may safely arrive in either order.
   wsSend({
@@ -1878,6 +1902,7 @@ async function newRegularSession(
       ...cb,
     });
   } catch (error) {
+    _newSessionRequests.delete(requestId, sessionId);
     cb.failTurn('unavailable');
     throw error;
   }
