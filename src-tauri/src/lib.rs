@@ -5,6 +5,7 @@ mod macos_zoom;
 mod macos_tabs;
 mod appearance;
 mod web_update;
+mod desktop_alerts;
 
 #[cfg(target_os = "macos")]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -79,6 +80,10 @@ pub fn run() {
       appearance::appearance_set,
       web_update::web_update_ready,
       web_update::web_update_check,
+      desktop_alerts::desktop_alerts_start,
+      desktop_alerts::desktop_alerts_stop,
+      desktop_alerts::desktop_alerts_set_open,
+      desktop_alerts::desktop_alerts_take_pending,
       macos_zoom::macos_set_zoom,
       macos_zoom::mobile_set_zoom,
       macos_tabs::macos_tabs_state,

@@ -134,6 +134,11 @@ Done:
   One Settings switch (default on). Local `tauri-plugin-push`: iOS registers with APNs;
   Android runs a foreground service ("Baton is running in the background") polling the event
   feed natively (5s foreground / 15s background; WebView timers are throttled in background).
+  Windows desktop polls the same feed from the app process (`src-tauri/src/desktop_alerts.rs`,
+  5s focused / 15s otherwise) and shows a toast with the system sound via
+  `tauri-winrt-notification` (AppUserModelID = bundle identifier, registered by the NSIS
+  shortcut); clicking it focuses the window and opens the session. Alerts only while Baton runs.
+  Installers without these commands keep the switch hidden.
 - Source is only the `BridgeSessions` stream (Bridge writes each approval as `needs_input` +
   `agentDetail`) → `NotificationWorker`. Devices are one `PUSH_DEVICE` row per
   `<environment>:<token>`. Before alerting it skips interrupted turns and sessions a visible,

@@ -3,18 +3,22 @@ import { showToast } from './components/toast.js';
 
 // iOS: APNs. Android: a foreground service polling the event feed. Both work while
 // Baton is in the background; the local push plugin owns notification taps.
+// Windows: the app process polls the same feed and shows toasts (desktop_alerts.rs).
 const ENABLED = 'baton-notifications-enabled';
 const PUSH_DEVICE = 'baton-push-device';
 const ASKED = 'baton-notifications-asked';
 const TARGET = 'baton-notification-target';
 let platform, config, initialization, pendingTarget, permission;
 let status = '';
+// Windows installers built before desktop alerts lack the commands; the web hot update can still arrive.
+let windowsSupported = false;
 
 function mobilePlatform() {
   if (!window.__TAURI_INTERNALS__) return '';
   if (/Android/i.test(navigator.userAgent)) return 'android';
   if (/iPhone|iPad|iPod/i.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+  if (/Windows/i.test(navigator.userAgent)) return 'windows';
   return '';
 }
 
@@ -83,6 +87,8 @@ function showSwitch() {
 async function apply(prompt = true) {
   if (enabled()) {
     permission = await (platform === 'ios' ? enableIos(prompt)
+      : platform === 'windows' ? invoke('desktop_alerts_start', { server: state.SERVER, apiKey: state.KEY })
+        .then(started => ({ granted: started }))
       : invoke('plugin:push|start', { server: state.SERVER, apiKey: state.KEY, prompt })) || permission;
   } else {
     setStatus('');
@@ -94,6 +100,10 @@ async function apply(prompt = true) {
 
 export async function unregisterMobileNotifications() {
   if (!mobilePlatform()) return;
+  if (mobilePlatform() === 'windows') {
+    if (windowsSupported) await invoke('desktop_alerts_stop');
+    return;
+  }
   await invoke('plugin:push|stop');
   if (mobilePlatform() === 'android') return;
   const device = localStorage.getItem(PUSH_DEVICE);
@@ -114,15 +124,31 @@ export async function unregisterMobileNotifications() {
 async function initialize() {
   platform = mobilePlatform();
   if (!platform || !state.KEY) return;
-  const { Channel } = await import('@tauri-apps/api/core');
-  const drain = async () => {
-    const { events } = await invoke('plugin:push|take_pending');
-    if (events.length) await openNotification(events[events.length - 1]);
-  };
-  const onClick = new Channel();
-  onClick.onmessage = () => { void drain().catch(error => setStatus(error.message)); };
-  await invoke('plugin:push|listen', { onClick });
-  await drain();
+  let drain;
+  if (platform === 'windows') {
+    try {
+      pendingTarget = await invoke('desktop_alerts_take_pending');
+    } catch {
+      return;  // An older installer: nothing to switch on until it is updated.
+    }
+    windowsSupported = true;
+    drain = async () => {
+      const event = await invoke('desktop_alerts_take_pending');
+      if (event) await openNotification(event);
+    };
+    const { listen } = await import('@tauri-apps/api/event');
+    await listen('desktop-alert-open', () => { void drain().catch(error => setStatus(error.message)); });
+  } else {
+    const { Channel } = await import('@tauri-apps/api/core');
+    drain = async () => {
+      const { events } = await invoke('plugin:push|take_pending');
+      if (events.length) await openNotification(events[events.length - 1]);
+    };
+    const onClick = new Channel();
+    onClick.onmessage = () => { void drain().catch(error => setStatus(error.message)); };
+    await invoke('plugin:push|listen', { onClick });
+    await drain();
+  }
   try { pendingTarget ||= JSON.parse(sessionStorage.getItem(TARGET) || 'null'); } catch {}
   sessionStorage.removeItem(TARGET);
   // Servers deployed before notifications existed answer 404.
@@ -147,10 +173,14 @@ export function initMobileNotifications() {
   return initialization;
 }
 
-export function mountNotificationSettings() {
+export async function mountNotificationSettings() {
   if (!mobilePlatform()) return;
   const section = document.getElementById('notificationSettings');
   if (!section) return;
+  if (mobilePlatform() === 'windows') {
+    await initMobileNotifications();
+    if (!windowsSupported) return;
+  }
   section.hidden = false;
   const input = document.getElementById('notificationsEnabled');
   showSwitch();
@@ -181,6 +211,7 @@ export function mountNotificationSettings() {
 
 // The device itself never shows an alert for the session it has open in the foreground.
 window.setOpenNotificationSession = sessionId => {
-  if (mobilePlatform()) void invoke('plugin:push|set_open', { sessionId: sessionId || '' }).catch(() => {});
+  const command = mobilePlatform() === 'windows' ? 'desktop_alerts_set_open' : 'plugin:push|set_open';
+  if (mobilePlatform()) void invoke(command, { sessionId: sessionId || '' }).catch(() => {});
 };
 window.unregisterMobileNotifications = unregisterMobileNotifications;
